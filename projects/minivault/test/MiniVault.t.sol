@@ -4,14 +4,18 @@ pragma solidity ^0.8.20;
 import {Test} from "../lib/forge-std/src/Test.sol";
 import {MiniVault} from "../contracts/MiniVault.sol";
 import {MiniStablecoin} from "../contracts/MiniStablecoin.sol";
+import {MockOracle} from "./mocks/MockOracle.sol";
 
 contract MiniVaultTest is Test {
     MiniVault internal vault;
     MiniStablecoin internal stablecoin;
     address internal alice = address(0xA11CE);
+    MockOracle internal oracle;
 
     function setUp() public {
-        vault = new MiniVault();
+        oracle = new MockOracle(3000e18);
+        vault = new MiniVault(oracle);
+
         stablecoin = vault.stablecoin();
         vm.deal(alice, 10 ether);
     }
@@ -77,5 +81,38 @@ contract MiniVaultTest is Test {
         assertEq(vault.debt(alice), 2000e18);
         assertEq(stablecoin.balanceOf(alice), 2000e18);
         assertEq(stablecoin.totalSupply(), 2000e18);
+    }
+
+    function testPriceDropMakesPositionUnhealthy() public {
+    vm.prank(alice);
+    vault.deposit{value: 1 ether}();
+
+    vm.prank(alice);
+    vault.borrow(2000e18);
+
+    assertEq(vault.collateralRatio(alice), 150e18);
+
+    oracle.setPrice(2000e18);
+
+    assertEq(vault.collateralRatio(alice), 100e18);
+    assertEq(vault.collateralETH(alice), 1 ether);
+    assertEq(vault.debt(alice), 2000e18);
+    assertEq(stablecoin.balanceOf(alice), 2000e18);
+    }
+
+    function testBorrowRevertsWhenOracleReturnsZero() public {
+    vm.prank(alice);
+    vault.deposit{value: 1 ether}();
+
+    oracle.setPrice(0);
+
+    vm.expectRevert(bytes("Invalid ETH Price"));
+    vm.prank(alice);
+    vault.borrow(100e18);
+
+    assertEq(vault.debt(alice), 0);
+    assertEq(stablecoin.balanceOf(alice), 0);
+    assertEq(stablecoin.totalSupply(), 0);
+    assertEq(vault.collateralETH(alice), 1 ether);
     }
 }

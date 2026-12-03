@@ -2,20 +2,24 @@
 pragma solidity ^0.8.20;
 
 import "./MiniStablecoin.sol";
+import {IPriceOracle} from "./interfaces/IPriceOracle.sol";
 
 contract MiniVault{
-    MiniStablecoin public stablecoin;//需要再理解
+    MiniStablecoin public stablecoin;
+    IPriceOracle public immutable priceOracle;
 
     mapping(address => uint256) public collateralETH;
     mapping(address => uint256) public debt;
 
-    uint256 public constant ETH_PRICE = 3000e18;
     uint256 public constant MIN_COLLATERAL_RATIO = 150e18;
 
     uint256 public constant BPS_DENOMINATOR = 10_000;
     uint256 public constant LIQUIDATION_BONUS_BPS =1_000;
 
-    constructor() {
+    constructor(IPriceOracle _priceOracle) {
+        require(address(_priceOracle) != address(0), "Invalid oracle address");
+
+        priceOracle = _priceOracle;
         stablecoin = new MiniStablecoin();
     }
 
@@ -35,9 +39,15 @@ contract MiniVault{
         require(success, "ETH transfer failed");
     }
 
+    function _getETHPrice() internal view returns (uint256) {
+        uint256 price = priceOracle.getETHPrice();
+        require(price > 0, "Invalid ETH Price");
+        return price;
+    }
+
     function _collateralValue(address user) internal view returns(uint256) {
-        return collateralETH[user] * ETH_PRICE / 1e18;
-    }//这个函数的 internal、view ？？还有returns和内部的return我又有点乱了
+        return collateralETH[user] * _getETHPrice() / 1e18;
+    }
 
     function _isHealthy(address user) internal view returns(bool) {
         if (debt[user] == 0){//注意这里是[]
@@ -81,7 +91,7 @@ contract MiniVault{
         require(repayAmount > 0, "Need repay amount");
         require(debt[user] >= repayAmount, "Too much repay");
 
-        uint256 collateralToSeize = repayAmount * 1e18 / ETH_PRICE;
+        uint256 collateralToSeize = repayAmount * 1e18 / _getETHPrice();
         uint256 bonus = collateralToSeize * LIQUIDATION_BONUS_BPS /BPS_DENOMINATOR;
         uint256 totalCollateral = collateralToSeize + bonus;
 
